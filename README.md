@@ -65,6 +65,10 @@ Open a **fresh** `tuc/?admin` tab, upload, click **Save to board**, then **Publi
 - **Growth (FY vs last FY):** three bars on a fixed, labeled scale — sales (same branches only), business valuation (projected Dec 31 vs last Dec 31), revenue (full year once last year is complete; until then the same closed months in both years).
 - **Branches without a prior year (PXW):** growth compares this month's projected daily pace with its first full month (sales, revenue) and the book now vs the start of that month (BV), labeled "since …", until a full year has built up.
 
+## Profit (DSW board)
+
+The district page has a **Profit** row: EBITDA year to date, unbilled voids, and revenue per on-site hour. Unbilled voids and revenue per hour come from the route completion report. EBITDA appears once branch P&Ls are uploaded: fill `pl-template.csv` (one row per branch and month: revenue, labor, commissions, materials, fleet, facility, insurance, bad debt, other controllable, corporate allocation, optional EBITDA budget) and upload it on `tuc/?admin` like any report. EBITDA = revenue minus those costs; depreciation, amortization, interest and taxes stay out.
+
 ## Folder layout
 
 ```

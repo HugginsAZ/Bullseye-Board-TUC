@@ -1232,6 +1232,7 @@ function branchKpis(b,month){
       out.eoy.bv=out.bv.proj+rest; out.eoy.bvStartYear=out.bv.start; }
   }
   out.growth=growthFor(month,out);
+  out.profit=profitFor(month);
   return out;
 }
 // Year-over-year growth for the FY: projected year end vs. last year
@@ -1280,6 +1281,20 @@ function growthFor(month,k){
   g.revenue=revenueGrowth(month);
   return g;
 }
+// ---- profit: EBITDA from the branch P&L when uploaded; the levers the route report shows every day ----
+function profitOf(d){
+  if(!d) return null; const r=d.route?Object.values(d.route):[];
+  const tot=r.reduce((a,v)=>a+(v.done||0)+(v.voided||0)+(v.cv||0)+(v.open||0),0), voids=r.reduce((a,v)=>a+(v.voided||0)+(v.cv||0),0);
+  const voidAmt=r.reduce((a,v)=>a+(v.voidAmt||0)+(v.cvAmt||0),0), doneAmt=r.reduce((a,v)=>a+(v.doneAmt||0),0), mins=r.reduce((a,v)=>a+(v.mins||0),0);
+  const over=tot&&voids?Math.max(0,voids-TARGET.void/100*tot)/voids*voidAmt:0;
+  return {tot,voids,voidAmt,over,doneAmt,mins,revHr:mins>0?doneAmt/(mins/60):null,pnl:d.pnl||null};
+}
+function profitFor(month){
+  const p=profitOf(state.months[month])||{}, y=month.slice(0,4);
+  let ytd=null,ytdRev=null,ytdBud=null,last=null;
+  for(const [m,d] of Object.entries(state.months)) if(m.slice(0,4)===y&&m<=month&&d.pnl){ ytd=(ytd||0)+d.pnl.ebitda; ytdRev=(ytdRev||0)+(d.pnl.revenue||0); if(d.pnl.budget!=null) ytdBud=(ytdBud||0)+d.pnl.budget; if(!last||m>last) last=m; }
+  return {...p,ytd,ytdRev,ytdBud,lastPnl:last,lastEbitda:last?state.months[last].pnl:null};
+}
 function districtTotals(rows,month){
   activate(CFG.district.code);
   const sum=(f)=>rows.reduce((a,r)=>a+(f(r)||0),0), any=f=>rows.some(r=>f(r)!=null);
@@ -1298,6 +1313,11 @@ function districtTotals(rows,month){
     T.unbudRevProj=sum(r=>r.revenue&&r.revenue.budget==null?r.revenue.proj:0); T.unbudRevNow=sum(r=>r.revenue&&r.revenue.budget==null?r.revenue.now:0);
     T.revenue={check:rows.filter(r=>r.revenue).every(r=>r.revenue.check!=null)?sum(r=>r.revenue?.check):null,now:sum(r=>r.revenue?.now),proj:sum(r=>r.revenue?.proj),budget:rows.some(r=>r.revenue?.budget!=null)?sum(r=>r.revenue?.budget):null,partial:!budAll,unbudgeted:rows.filter(r=>r.revenue&&r.revenue.budget==null).map(r=>r.code)}; }
   if(any(r=>r.net)) T.net={now:sum(r=>r.net?.now),proj:sum(r=>r.net?.proj),units:sum(r=>r.net?.units),unitsProj:sum(r=>r.net?.unitsProj)};
+  if(any(r=>r.profit)){ const P=rows.map(r=>r.profit).filter(Boolean), ps=k=>P.reduce((a,x)=>a+(x[k]||0),0);
+    const withP=P.filter(x=>x.ytd!=null);
+    T.profit={voidAmt:ps('voidAmt'),over:ps('tot')&&ps('voids')?Math.max(0,ps('voids')-TARGET.void/100*ps('tot'))/ps('voids')*ps('voidAmt'):0,voids:ps('voids'),tot:ps('tot'),doneAmt:ps('doneAmt'),mins:ps('mins'),revHr:ps('mins')>0?ps('doneAmt')/(ps('mins')/60):null,
+      ytd:withP.length?withP.reduce((a,x)=>a+x.ytd,0):null,ytdRev:withP.length?withP.reduce((a,x)=>a+(x.ytdRev||0),0):null,ytdBud:withP.some(x=>x.ytdBud!=null)?withP.reduce((a,x)=>a+(x.ytdBud||0),0):null,
+      pnlBranches:withP.length,allBranches:P.length}; }
   if(any(r=>r.eoy)){ T.eoy={ytdNow:sum(r=>r.eoy?.ytdNow),backlogLater:sum(r=>r.eoy?.backlogLater),sales:sum(r=>r.eoy?.sales),budget:rows.some(r=>r.eoy?.budget!=null)?sum(r=>r.eoy?.budget):null,net:any(r=>r.eoy?.net)?sum(r=>r.eoy?.net):null,netUnits:any(r=>r.eoy?.netUnits)?sum(r=>r.eoy?.netUnits):null}; }
   const dbv=state.roster.bv?.[month];
   if(dbv||any(r=>r.bv)){ const start=dbv?dbv.total.annual:sum(r=>r.bv?.start); T.bv={start,proj:start+(T.net?T.net.proj:0),src:dbv?'bv':'sum'};
@@ -1315,6 +1335,18 @@ function districtTotals(rows,month){
   return T;
 }
 function trackBadge(ok,final,words){ if(ok==null) return ''; const [y,n]=words||(final?['MET','MISSED']:['ON TRACK','OFF TRACK']); return `<span class="pb ${ok?'ok':'no'}">${ok?y:n}</span>`; }
+function profitTiles(k,month){
+  const p=k.profit; if(!p) return [];
+  const t=[], f=k.final;
+  if(p.ytd!=null){ const mg=p.ytdRev?p.ytd/p.ytdRev*100:null, vb=p.ytdBud!=null?p.ytd-p.ytdBud:null;
+    t.push(['EBITDA, year to date',money(p.ytd),`${mg!=null?`${pct1(mg)} margin`:''}${vb!=null?` · ${vb>=0?'+':'−'}${money(Math.abs(vb))} vs budget`:''}${p.lastPnl?` · P&L through ${monthName(p.lastPnl,true)}`:''}${p.pnlBranches&&p.pnlBranches<p.allBranches?` · ${p.pnlBranches} of ${p.allBranches} branches`:''}`,vb!=null?trackBadge(vb>=0,true,['ON BUDGET','UNDER BUDGET']):'']); }
+  else t.push(['EBITDA','—','no P&L uploaded yet · upload the branch P&L (pl-template.csv) on the update page','']);
+  if(p.tot){ const vp=p.voids/p.tot*100;
+    t.push(['Unbilled voids',money(p.voidAmt),`${p.voids.toLocaleString()} voided orders ${f?'':'so far '}· ${money(p.over)} above the ${TARGET.void}% goal · recovering it is near-pure profit`,trackBadge(vp<=TARGET.void,f,f?['ON GOAL','OVER GOAL']:['ON GOAL','OVER GOAL'])]); }
+  if(p.revHr!=null) t.push(['Revenue per on-site hour',money(p.revHr),`completed $ ÷ time on site · ${money(p.doneAmt)} over ${Math.round(p.mins/60).toLocaleString()} hours`,'']);
+  else t.push(['Revenue per on-site hour','—','fills in from the next route completion upload','']);
+  return t;
+}
 function kpiTiles(k){
   const f=k.final, t=[];
   const now=(s)=>`<span class="s">${s}</span>`;
@@ -1370,7 +1402,7 @@ function monthKpis(code,m){
   const plan=bd.roster?.plans?.[m.slice(0,4)], bud=plan?.budget?.[code]?.[m]?.total||bd.roster?.dor?.[m]?.total?.budget||null, rbud=plan?.revenue?.[code]?.[m]?.total||null;
   const bvA=bd.roster?.bv?.[m]?.total?.annual||null;
   return {sales:SERIES.sales(d),budget:bud,rev:SERIES.revenue(d),revbud:rbud,tot,done,voids,cxl:SERIES.cancels(d),bv:bvA,
-    started:SERIES.startedN(d),cancelled:SERIES.cancelN(d),startedV:SERIES.started(d)};
+    started:SERIES.startedN(d),cancelled:SERIES.cancelN(d),startedV:SERIES.started(d),voidAmt:profitOf(d)?.voidAmt??null,ebitda:d.pnl?.ebitda??null,pnlRev:d.pnl?.revenue??null};
 }
 function trendRows(codes,months){
   return months.map(m=>{ const xs=codes.map(c=>monthKpis(c,m)).filter(Boolean); if(!xs.length) return {m};
@@ -1378,7 +1410,8 @@ function trendRows(codes,months){
     const sb=withB.reduce((a,x)=>a+x.budget,0), rb=withR.reduce((a,x)=>a+x.revbud,0), bv=withBV.reduce((a,x)=>a+x.bv,0);
     return {m, salesPct:sb?withB.reduce((a,x)=>a+(x.sales||0),0)/sb*100:null, revPct:rb?withR.reduce((a,x)=>a+x.rev,0)/rb*100:null,
       comp:s('tot')?s('done')/s('tot')*100:null, voidPct:s('tot')?s('voids')/s('tot')*100:null, cxlPct:bv?withBV.reduce((a,x)=>a+x.cxl,0)/bv*100:null,
-      net:xs.some(x=>x.started!=null&&x.cancelled!=null)?s('started')-s('cancelled'):null, bv:xs.every(x=>x.bv)?s('bv'):null}; });
+      net:xs.some(x=>x.started!=null&&x.cancelled!=null)?s('started')-s('cancelled'):null, bv:xs.every(x=>x.bv)?s('bv'):null, voidAmt:xs.some(x=>x.voidAmt!=null)?s('voidAmt'):null,
+      margin:xs.every(x=>x.ebitda!=null)&&s('pnlRev')?s('ebitda')/s('pnlRev')*100:null}; });
 }
 function trendTable(codes,y){
   const cur=curYM(), months=[]; for(let k=1;k<=12;k++){ const m=`${y}-${pad(k)}`; if(m<=cur) months.push(m); }
@@ -1392,7 +1425,9 @@ function trendTable(codes,y){
     ['Void %',r=>r.voidPct,v=>pctG(v,TARGET.void),v=>v<=TARGET.void],
     ['Cancel % of book',r=>r.cxlPct,v=>pctG(v,TARGET.cancel),v=>v<=TARGET.cancel],
     ['Net customers',r=>r.net,N,v=>v>=0],
-    ['Book value (start of month)',r=>r.bv,M,null]];
+    ['Book value (start of month)',r=>r.bv,M,null],
+    ['Unbilled voids',r=>r.voidAmt,M,null],
+    ['EBITDA margin',r=>r.margin,P,null]];
   return `<div class="trendwrap"><table class="trend"><thead><tr><th></th>${months.map(m=>`<th>${esc(monthName(m,true))}${m===cur?'*':''}</th>`).join('')}</tr></thead><tbody>${
     lines.map(([l,get,f,g])=>`<tr><th>${esc(l)}</th>${rows.map(r=>{ const v=get(r); return cell(v,f,g&&v!=null&&r.m!==cur?g(v):null); }).join('')}</tr>`).join('')}</tbody></table></div>`;
 }
@@ -1423,12 +1458,14 @@ function renderDistrict(c){
   c.innerHTML=`
     <h3 class="dh">Month end</h3>
     ${kpiStrip(kpiTiles(T),'district')}
+    <h3 class="dh">Profit</h3>
+    ${kpiStrip(profitTiles(T,m),'district')}
     ${T.eoy?`<h3 class="dh">Year end</h3>${kpiStrip(eoyTiles(T,m),'district').replace(/<\/div>$/,growthTile(T.growth,m)+'</div>')}`:''}
     <p class="periodline">${esc(CFG.district.name)} · ${esc(monthName(m))} · ${T.final?'final month-end numbers':`projections at the current pace (so far ÷ workdays complete × workdays in the month)${asOf?`, data through ${esc(new Date(asOf+'T12:00').toLocaleDateString(undefined,{month:'short',day:'numeric'}))}`:''} · ${Math.round(T.el*workdays)} of ${workdays} workdays`}</p>
     ${lines.length?bill(esc(lines.join('; ')+'.'),'Bullseye Bill’s district read'):''}
     <div class="dgrid">${rows.map(r=>`<section class="dcard">
       <header><h2>${esc(r.name)} <span class="sub">${esc(r.code)}</span></h2><a class="more" href="../${esc(r.slug)}/">Open board ›</a></header>
-      ${r.el==null?'<p class="sub">No numbers for this month yet.</p>':`<div class="mtiles">${[...kpiTiles(r),...eoyTiles(r,m)].map(([l,v,sub,badge,_l,_c,bar])=>`<div class="mt ${badge&&badge.includes('pb no')?'off':badge?'onp':''}"><span class="l">${esc(l)}</span><span class="v">${v}</span>${bar||''}${badge||''}<span class="s">${sub}</span></div>`).join('')}${r.eoy?growthTile(r.growth,m,true):''}</div>`}
+      ${r.el==null?'<p class="sub">No numbers for this month yet.</p>':`<div class="mtiles">${[...kpiTiles(r),...profitTiles(r,m),...eoyTiles(r,m)].map(([l,v,sub,badge,_l,_c,bar])=>`<div class="mt ${badge&&badge.includes('pb no')?'off':badge?'onp':''}"><span class="l">${esc(l)}</span><span class="v">${v}</span>${bar||''}${badge||''}<span class="s">${sub}</span></div>`).join('')}${r.eoy?growthTile(r.growth,m,true):''}</div>`}
     </section>`).join('')}</div>
     ${trendSection(m)}
     <details class="foot"><summary>How projections work</summary><div class="srcs sub">
@@ -1437,6 +1474,7 @@ function renderDistrict(c){
       <span>Year end: year to date ÷ workdays complete this year × workdays in the year, against the FY budget plan. A branch that joined mid-year starts its pace at its first full month. Growth compares with last year; a branch without a prior year (PXW) compares this month’s daily pace with its first full month until a year has built up.</span>
       <span>Sales: captured sales from Sales Details vs. the DOR sales budget. Route completion: completed vs. every order on the route completion report. Cancel %: annual $ cancelled ÷ the active book (company Net Gain method). Void %: voided orders ÷ total orders. Net gain: recurring $ started − $ cancelled.</span>
       <span>Revenue: invoiced revenue this month (revenue upload; completed $ from the route report when there isn’t one), projected to month end on the same 3-year trend, against the revenue budget in the FY budget plan.</span>
+      <span>Profit: EBITDA comes from the branch P&L (pl-template.csv) once uploaded: revenue minus operating costs, before depreciation, amortization, interest and taxes. Unbilled voids and revenue per on-site hour come from the route completion report every day.</span>
       <span>Business valuation (year end): the BV export’s beginning annual BV (or the customer list’s active annual $ when no BV is loaded), plus projected net gain.</span></div></details>`;
 }
 /* ---------- tech detail ---------- */
@@ -1509,6 +1547,7 @@ function detect(rows){
     if(has('Service Class')&&has('Beginning Annual BV')) return {type:'bv',hi:i,h};
     if(has('Started Recurring Sales')&&has('Net Gain')) return {type:'netgain',hi:i,h};
     if(has('Bucket')&&has('Work Date')&&has('Total Sales')) return {type:'backlog',hi:i,h};
+    if(has('Branch')&&has('Month')&&(has('Tech Labor')||has('EBITDA'))) return {type:'pnl',hi:i,h};
     if(has('Period')&&has('SubTotal')&&has('Branch')&&!has('Status')) return {type:'revenue',hi:i,h};
     if(has('Status')&&has('Technician Name')&&has('Work Date')) return {type:'route',hi:i,h};
     if(has('Tech 1')&&has('Work Date')) return {type:'open',hi:i,h};
@@ -1539,6 +1578,25 @@ function parseReport(file,wb){
       }
       out.months={}; for(const m of keep) out.months[m]=months[m];
       out.summary=keep.length?`Revenue ${money(keep.reduce((a,m)=>a+months[m].total,0))} for ${monthName(keep[0],true)} ${keep[0].slice(0,4)} – ${monthName(keep[keep.length-1],true)} ${keep[keep.length-1].slice(0,4)}.${truncated?` Power BI cut this export off at its row limit, so ${dropped.map(m=>monthName(m,true)+' '+m.slice(0,4)).join(', ')} were left out. Export the rest in smaller date ranges, or as a Branch × Period summary.`:''}`:'No complete months in this export.';
+      return out;
+    }
+    if(d.type==='pnl'){
+      // Branch P&L, one row per branch and month (pl-template.csv). EBITDA = revenue minus operating costs;
+      // depreciation, amortization, interest and taxes stay out. Controllable EBITDA adds back corporate allocations.
+      const COST=['Tech Labor','Office & Sales Labor','Commissions','Materials','Fleet','Facility','Insurance & Claims','Bad Debt','Other Controllable','Corporate Allocation'];
+      const MN=['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];
+      // a month cell is the 1st of the month; +2 days absorbs a time-zone shift to the 30th/31st
+      const monthOf=v=>{ const dt=toDate(v); if(dt&&typeof v!=='string') return ym(new Date(dt.getTime()+2*864e5)); const x=String(v||'').trim(); let mm=x.match(/^(\d{4})-(\d{1,2})/); if(mm) return `${mm[1]}-${pad(+mm[2])}`;
+        mm=x.match(/^([A-Za-z]{3})[a-z]*[-\s]?(\d{2,4})$/); if(mm){ const k=MN.indexOf(mm[1].toLowerCase()); if(k>=0) return `${mm[2].length===2?'20'+mm[2]:mm[2]}-${pad(k+1)}`; } return dt?ym(dt):null; };
+      let n=0;
+      for(const o of objs){ if(String(o['Branch']||'').trim().toUpperCase()!==BRANCH) continue; const m=monthOf(o['Month']); if(!m) continue;
+        const rev=num(o['Revenue']); const costs={}; let tot=0; for(const c of COST){ const v=num(o[c])||0; costs[c]=v; tot+=v; }
+        const given=num(o['EBITDA']); const ebitda=given!=null&&!isNaN(given)&&String(o['EBITDA']??'').trim()!==''?given:(rev!=null?rev-tot:null);
+        if(ebitda==null) continue;
+        out.months[m]={revenue:rev,costs,ebitda,controllable:ebitda+(costs['Corporate Allocation']||0),budget:num(o['EBITDA Budget'])||null}; n++; }
+      if(!n) return out;
+      const ms=Object.keys(out.months).sort();
+      out.summary=`P&L for ${n} month${n===1?'':'s'} (${monthName(ms[0],true)}–${monthName(ms.at(-1),true)} ${ms.at(-1).slice(0,4)}): EBITDA ${money(ms.reduce((a,m)=>a+out.months[m].ebitda,0))}.`;
       return out;
     }
     if(d.type==='backlog'){
@@ -1690,7 +1748,7 @@ function parseReport(file,wb){
         else if(reason==='ACQ'){ t.acq++; } // acquisition voids: left out of void counts, like the company report
         else if((reason&&reason!=='N/A')||st.startsWith('void')){ const r=reason&&reason!=='N/A'?reason:'NO REASON'; t.voided++; t.voidAmt+=sub; t.reasons[r]=(t.reasons[r]||0)+1; vd++;
           (out.voidList[m]||(out.voidList[m]=[])).push({l:idStr(o['Location Code']),k:nm.key,r,s:String(o['Service Code']??'').trim().toUpperCase(),d:ymd(dt),a:Math.round(sub*100)/100}); }
-        else if(st.startsWith('complet')){ t.done++; t.doneAmt=(t.doneAmt||0)+sub; done++; const ds=ymd(dt); if(ds.slice(0,7)===m&&(!out.asOf[m]||ds>out.asOf[m])) out.asOf[m]=ds; }
+        else if(st.startsWith('complet')){ t.done++; t.doneAmt=(t.doneAmt||0)+sub; t.mins=(t.mins||0)+(num(o['Duration (Minutes)'])||0); done++; const ds=ymd(dt); if(ds.slice(0,7)===m&&(!out.asOf[m]||ds>out.asOf[m])) out.asOf[m]=ds; }
         else t.open++; }
       out.summary=`${done.toLocaleString()} completed, ${vd} voided and ${cvN} voided because the customer cancelled, in ${Object.keys(out.months).map(m=>monthName(m)).join(', ')}. ${nsN} not-started sales removed${dup?`; ${dup} repeated orders removed`:''}.`;
     }
@@ -1710,7 +1768,7 @@ function parseReport(file,wb){
 
 /* ---------- upload ---------- */
 function openUpload(){ state.pending=[]; $('#upFile').value=''; $('#fileList').innerHTML=''; $('#upStatus').textContent=''; $('#saveUp').disabled=true; $('#upDlg').showModal(); }
-const TYPE_LBL={revenue:'Revenue history',backlog:'Sales backlog',plan:'FY budget plan',bv:'Business valuation',dor:'DOR sales budget',base:'Customer list',cancel:'Cancel detail',sales:'Sales details',route:'Route completion details',open:'Open orders',employees:'Employment list'};
+const TYPE_LBL={pnl:'Branch P&L',revenue:'Revenue history',backlog:'Sales backlog',plan:'FY budget plan',bv:'Business valuation',dor:'DOR sales budget',base:'Customer list',cancel:'Cancel detail',sales:'Sales details',route:'Route completion details',open:'Open orders',employees:'Employment list'};
 // Power BI exports carry an "Applied filters" note: which branches and months the numbers cover
 function noteBranches(note){ const m=note.match(/Branch(?:Name)?\s+is\s+([^\n]+)/i); return m?m[1].split(/,|\bor\b/i).map(x=>x.trim().toUpperCase()).filter(x=>/^[A-Z]{2,4}$/.test(x)):[]; }
 function noteMonths(note){
@@ -1768,7 +1826,7 @@ async function onFiles(files){
 function applyPending(pending){
   const roster=JSON.parse(JSON.stringify(state.roster)); roster.codes=roster.codes||{}; roster.termedSeen=roster.termedSeen||{}; roster.show=roster.show||{};
   const touched={}, newBases={}; let newNames=null; const at=new Date().toISOString();
-  const order=['employees','backlog','plan','bv','dor','base','cancel','sales','route','open'];
+  const order=['employees','pnl','backlog','plan','bv','dor','base','cancel','sales','route','open'];
   for(const p of [...pending].sort((a,b)=>order.indexOf(a.type)-order.indexOf(b.type))){
     Object.assign(roster.codes,p.codes); Object.assign(roster.termedSeen,p.termedSeen);
     if(p.type==='employees'){ roster.employees=p.employees; roster.employeesFile=p.file; roster.employeesAt=at; continue; }
