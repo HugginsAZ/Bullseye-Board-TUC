@@ -1362,6 +1362,47 @@ function growthTile(g,month,small){
   return `<div class="${small?'mt':'kpi'} growth"><span class="l">Growth · FY${String(y).slice(2)} vs FY${String(y-1).slice(2)}</span>${rows.map(bar).join('')}${axis}</div>`;
 }
 const trendBadge=ok=>`<span class="pb ${ok?'ok':'no'}">${ok?'ON TRACK':'OFF TRACK'}</span>`;
+// ---- the year by month: one row per measure, one column per month, for the district or one branch ----
+function monthKpis(code,m){
+  const bd=state.boards[code]||{}, d=bd.months?.[m]; if(!d) return null;
+  const r=d.route?Object.values(d.route):[], tot=r.reduce((a,v)=>a+(v.done||0)+(v.voided||0)+(v.cv||0)+(v.open||0),0);
+  const done=r.reduce((a,v)=>a+(v.done||0),0), voids=r.reduce((a,v)=>a+(v.voided||0)+(v.cv||0),0);
+  const plan=bd.roster?.plans?.[m.slice(0,4)], bud=plan?.budget?.[code]?.[m]?.total||bd.roster?.dor?.[m]?.total?.budget||null, rbud=plan?.revenue?.[code]?.[m]?.total||null;
+  const bvA=bd.roster?.bv?.[m]?.total?.annual||null;
+  return {sales:SERIES.sales(d),budget:bud,rev:SERIES.revenue(d),revbud:rbud,tot,done,voids,cxl:SERIES.cancels(d),bv:bvA,
+    started:SERIES.startedN(d),cancelled:SERIES.cancelN(d),startedV:SERIES.started(d)};
+}
+function trendRows(codes,months){
+  return months.map(m=>{ const xs=codes.map(c=>monthKpis(c,m)).filter(Boolean); if(!xs.length) return {m};
+    const s=k=>xs.reduce((a,x)=>a+(x[k]||0),0), withB=xs.filter(x=>x.budget), withR=xs.filter(x=>x.revbud&&x.rev!=null), withBV=xs.filter(x=>x.bv&&x.cxl!=null);
+    const sb=withB.reduce((a,x)=>a+x.budget,0), rb=withR.reduce((a,x)=>a+x.revbud,0), bv=withBV.reduce((a,x)=>a+x.bv,0);
+    return {m, salesPct:sb?withB.reduce((a,x)=>a+(x.sales||0),0)/sb*100:null, revPct:rb?withR.reduce((a,x)=>a+x.rev,0)/rb*100:null,
+      comp:s('tot')?s('done')/s('tot')*100:null, voidPct:s('tot')?s('voids')/s('tot')*100:null, cxlPct:bv?withBV.reduce((a,x)=>a+x.cxl,0)/bv*100:null,
+      net:xs.some(x=>x.started!=null&&x.cancelled!=null)?s('started')-s('cancelled'):null, bv:xs.every(x=>x.bv)?s('bv'):null}; });
+}
+function trendTable(codes,y){
+  const cur=curYM(), months=[]; for(let k=1;k<=12;k++){ const m=`${y}-${pad(k)}`; if(m<=cur) months.push(m); }
+  const rows=trendRows(codes,months);
+  const cell=(v,fmtv,good)=>v==null?'<td class="na">—</td>':`<td class="${good==null?'':good?'ok':'no'}">${fmtv(v)}</td>`;
+  const P=v=>pct1(v), N=v=>(v>0?'+':'')+Math.round(v).toLocaleString(), M=v=>money(v);
+  const lines=[
+    ['Sales % of budget',r=>r.salesPct,P,v=>v>=100],
+    ['Revenue % of budget',r=>r.revPct,P,v=>v>=100],
+    ['Completion',r=>r.comp,P,v=>v>=TARGET.completion],
+    ['Void %',r=>r.voidPct,v=>pctG(v,TARGET.void),v=>v<=TARGET.void],
+    ['Cancel % of book',r=>r.cxlPct,v=>pctG(v,TARGET.cancel),v=>v<=TARGET.cancel],
+    ['Net customers',r=>r.net,N,v=>v>=0],
+    ['Book value (start of month)',r=>r.bv,M,null]];
+  return `<div class="trendwrap"><table class="trend"><thead><tr><th></th>${months.map(m=>`<th>${esc(monthName(m,true))}${m===cur?'*':''}</th>`).join('')}</tr></thead><tbody>${
+    lines.map(([l,get,f,g])=>`<tr><th>${esc(l)}</th>${rows.map(r=>{ const v=get(r); return cell(v,f,g&&v!=null&&r.m!==cur?g(v):null); }).join('')}</tr>`).join('')}</tbody></table></div>`;
+}
+function trendSection(m){
+  const y=m.slice(0,4), all=CFG.branches.map(b=>b.code);
+  return `<h3 class="dh">${esc(y)} by month</h3>
+    <p class="sub">Green meets the goal or budget, red misses it. * Month in progress, shown so far and not colored. Phoenix West counts from its first month of data, so the district's book value steps up in September.</p>
+    <details open class="trendbox"><summary>${esc(CFG.district.name)}</summary>${trendTable(all,y)}</details>
+    ${CFG.branches.map(b=>`<details class="trendbox"><summary>${esc(b.name)} (${esc(b.code)})</summary>${trendTable([b.code],y)}</details>`).join('')}`;
+}
 function renderDistrict(c){
   const ms=monthsAcrossBranches(), sel=$('#monthSel');
   if(!ms.includes(state.dMonth)) state.dMonth=ms[ms.length-1]||null;
@@ -1389,6 +1430,7 @@ function renderDistrict(c){
       <header><h2>${esc(r.name)} <span class="sub">${esc(r.code)}</span></h2><a class="more" href="../${esc(r.slug)}/">Open board ›</a></header>
       ${r.el==null?'<p class="sub">No numbers for this month yet.</p>':`<div class="mtiles">${[...kpiTiles(r),...eoyTiles(r,m)].map(([l,v,sub,badge,_l,_c,bar])=>`<div class="mt ${badge&&badge.includes('pb no')?'off':badge?'onp':''}"><span class="l">${esc(l)}</span><span class="v">${v}</span>${bar||''}${badge||''}<span class="s">${sub}</span></div>`).join('')}${r.eoy?growthTile(r.growth,m,true):''}</div>`}
     </section>`).join('')}</div>
+    ${trendSection(m)}
     <details class="foot"><summary>How projections work</summary><div class="srcs sub">
       <span>Month end: so far ÷ workdays complete × workdays in the month (the company’s working-day counts). On branch cards, one-time restoration sales are added as completed but left out of the daily pace (they rarely repeat within a branch’s month); the district total projects restoration with everything else. Sales never project below completed + pending backlog. The “3-yr trend” figure is a cross-check: what the preceding years’ average for that month says it would come to. Workdays follow the company’s working-day counts from the FY budget plan. Route completion and voids use the current pace; voided orders stay in total stops, so projected completion can never pass 100% minus the projected void rate. Closed months show final numbers.</span>
       <span>Backlog: sales already written but not completed, counted in the totals and drawn dashed, because a customer can still back out or the work can slip into next month. This month’s work dates count toward the month (the month can’t project below completed + pending); later work dates set a floor for those months in the year-end projection.</span>
@@ -1713,7 +1755,9 @@ async function onFiles(files){
       for(const b of targets){ const p=withBranch(b,parseFor); if(p) recognized=true; if(hasContent(p)) found.push({branch:b.code,p}); }
       if(!recognized) throw new Error('Not recognized. Supported: route completion details, cancel detail, sales details, backlog, customer list (Service Setup List), open orders, employment list, business valuation, revenue, DOR sales budget, and the FY budget tab of the Sales Trend Tracker (CSV).');
       if(!found.length) throw new Error(`Recognized, but nothing in it belongs to ${targets.map(b=>b.code).join(', ')}. Check the branch filter on the export.`);
-      state.pending=state.pending.filter(x=>!(x.p.file===f.name)).concat(found);
+      // same name in different branch folders (01.BV.xlsx for TUC and PHX) are different files: key on name + size + date
+      const fkey=`${f.name}|${f.size}|${f.lastModified}`; for(const x of found) x.key=fkey;
+      state.pending=state.pending.filter(x=>x.key!==fkey).concat(found);
       const type=found[0].p.type;
       item.innerHTML=`<b>${esc(TYPE_LBL[type])}: ${esc(f.name)}</b>${found.map(x=>`<span class="sub"><b>${esc(x.branch)}</b> · ${esc(x.p.summary)}</span>`).join('')}`;
     }catch(e){ item.innerHTML=`<b>${esc(f.name)}</b><span class="status err">${esc(e.message||'That file couldn’t be read.')}</span>`; }

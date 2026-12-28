@@ -345,3 +345,15 @@ h3.dh{margin:18px 0 0;font-size:1.15rem;color:var(--muted)}
 .gaxis{margin-top:-4px}
 .gax{display:flex;justify-content:space-between;font-size:.7rem;color:#5F665C}
 .chk{color:#5F665C;font-style:italic;white-space:normal}
+
+/* ---- DSW: the year by month ---- */
+.trendbox{background:var(--surface);border:1px solid var(--line);border-radius:12px;margin:10px 0;padding:6px 12px}
+.trendbox>summary{cursor:pointer;font-weight:700;padding:6px 0}
+.trendwrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
+table.trend{border-collapse:collapse;font-size:.82rem;min-width:640px;width:100%}
+table.trend th,table.trend td{padding:5px 6px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}
+table.trend thead th{color:var(--muted);font-weight:600}
+table.trend tbody th{text-align:left;font-weight:600;position:sticky;left:0;background:var(--surface);z-index:1}
+table.trend td.ok{color:#22602D} table.trend td.no{color:#B02A20} table.trend td.na{color:var(--muted)}
+html[data-theme=dark] table.trend td.ok{color:#7CC98A} html[data-theme=dark] table.trend td.no{color:#F08A80}
+@media (prefers-color-scheme:dark){ html:not([data-theme=light]) table.trend td.ok{color:#7CC98A} html:not([data-theme=light]) table.trend td.no{color:#F08A80} }
